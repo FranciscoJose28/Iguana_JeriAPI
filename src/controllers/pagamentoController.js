@@ -3,7 +3,7 @@ import { MercadoPagoConfig, Payment, Preference } from "mercadopago";
 import bcrypt from "bcrypt";
 
 const client = new MercadoPagoConfig({
-    accessToken: "TEST-5187935436662042-032319-8f331312da329d0eb3da0ce801349c3d-586090033",
+    accessToken: "APP_USR-5187935436662042-032319-eb61cad6a4246a66e6955b528ee5155f-586090033",
 });
 
 const statusPedidoPorStatusPagamento = {
