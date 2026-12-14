@@ -1,6 +1,7 @@
 import { prisma } from "../utils/index.js";
 import { MercadoPagoConfig, Payment, Preference } from "mercadopago";
 import bcrypt from "bcrypt";
+import nodemailer from "nodemailer";
 
 const client = new MercadoPagoConfig({
     accessToken: process.env.MP,
@@ -40,6 +41,105 @@ const mensagensStatusPagamento = {
         mensagem: "Pagamento recusado porque a data de validade informada é inválida. Confira os dados do cartão."
     }
 };
+
+async function debitarEstoque(tx, pedidoId) {
+    const itens = await tx.produtos_pedido.findMany({
+        where: { id_pedido: pedidoId },
+        include: { produto: true }
+    });
+
+    const quantidadesPorProduto = new Map();
+    for (const item of itens) {
+        const quantidadeAtual = quantidadesPorProduto.get(item.id_produto) ?? 0;
+        quantidadesPorProduto.set(item.id_produto, quantidadeAtual + item.quantidade);
+    }
+
+    for (const [produtoId, quantidadeComprada] of quantidadesPorProduto) {
+        const produto = await tx.produto.findUnique({
+            where: { id: produtoId }
+        });
+
+        if (!produto) {
+            throw new Error(`Produto ${produtoId} não encontrado.`);
+        }
+
+        const estoqueAtual = Number(produto.estoque);
+        if (!Number.isFinite(estoqueAtual) || estoqueAtual < 0) {
+            throw new Error(`Estoque inválido para o produto ${produtoId}.`);
+        }
+
+        if (estoqueAtual < quantidadeComprada) {
+            throw new Error(
+                `Estoque insuficiente para o produto ${produtoId}. Disponível: ${estoqueAtual}, solicitado: ${quantidadeComprada}.`
+            );
+        }
+
+        await tx.produto.update({
+            where: { id: produtoId },
+            data: {
+                estoque: String(estoqueAtual - quantidadeComprada)
+            }
+        });
+    }
+}
+
+async function enviarEmailVendaConcluida(pedidoId) {
+    const host = process.env.SMTP_HOST;
+    const port = Number(process.env.SMTP_PORT);
+    const user = process.env.SMTP_USER;
+    const pass = process.env.SMTP_PASS;
+    const destinatario = process.env.EMAIL_VENDAS_TO;
+
+    if (!host || !Number.isInteger(port) || port <= 0 || !user || !pass || !destinatario) {
+        throw new Error(
+            "Configure SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS e EMAIL_VENDAS_TO para enviar notificações de venda."
+        );
+    }
+
+    const pedido = await prisma.pedido.findUnique({
+        where: { id: pedidoId },
+        include: {
+            cliente: true,
+            produtos_pedido: {
+                include: { produto: true }
+            },
+            pagamento: true
+        }
+    });
+
+    if (!pedido) {
+        throw new Error(`Pedido ${pedidoId} não encontrado para notificação.`);
+    }
+
+    const pagamento = pedido.pagamento.find(({ status }) => status === "approved");
+    const produtos = pedido.produtos_pedido.map(({ produto, quantidade }) =>
+        `- ${produto.nome} (ID ${produto.id}) x ${quantidade}`
+    );
+    const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure: process.env.SMTP_SECURE === "true" || port === 465,
+        auth: { user, pass }
+    });
+
+    await transporter.sendMail({
+        from: process.env.SMTP_FROM || user,
+        to: destinatario,
+        subject: `Venda concluída - Pedido #${pedido.id}`,
+        text: [
+            `Pedido: #${pedido.id}`,
+            `Cliente: ${pedido.cliente.nome} ${pedido.cliente.sobrenome ?? ""}`.trim(),
+            `Email do cliente: ${pedido.cliente.email}`,
+            `Valor pago: ${pagamento ? new Intl.NumberFormat("pt-BR", {
+                style: "currency",
+                currency: "BRL"
+            }).format(pagamento.valor) : "Não informado"}`,
+            "",
+            "Produtos:",
+            ...(produtos.length > 0 ? produtos : ["- Nenhum produto associado ao pedido"])
+        ].join("\n")
+    });
+}
 
 async function buscarTodos() {
     try {
@@ -207,7 +307,28 @@ async function criar(dados) {
                     data: { status: statusPedido }
                 });
             }
+
+            if (pagamentoMP.status === "approved") {
+                await debitarEstoque(tx, pedido.id);
+            }
         });
+
+        let notificacaoEmail;
+        if (pagamentoMP.status === "approved") {
+            try {
+                await enviarEmailVendaConcluida(pedido.id);
+                notificacaoEmail = {
+                    tipo: "success",
+                    mensagem: "Email de venda enviado."
+                };
+            } catch (error) {
+                console.error("Falha ao enviar email da venda concluída:", error);
+                notificacaoEmail = {
+                    tipo: "error",
+                    mensagem: "Venda aprovada, mas não foi possível enviar a notificação por email."
+                };
+            }
+        }
 
         const retornoStatus = mensagensStatusPagamento[pagamentoMP.status_detail] ?? {
             tipo: pagamentoMP.status === "approved"
@@ -227,7 +348,8 @@ async function criar(dados) {
             mensagem: retornoStatus.mensagem,
             codigo_status: pagamentoMP.status_detail,
             pedido,
-            pagamento: pagamentoMP
+            pagamento: pagamentoMP,
+            ...(notificacaoEmail && { notificacao_email: notificacaoEmail })
         };
 
     } catch (error) {
@@ -385,6 +507,7 @@ async function webhook(req) {
     }
 
     const statusPedido = statusPedidoPorStatusPagamento[pagamentoMP.status];
+    let vendaConcluida = false;
 
     await prisma.$transaction(async (tx) => {
         await tx.pagamento.update({
@@ -403,13 +526,44 @@ async function webhook(req) {
             }
         });
 
-        if (statusPedido) {
+        if (pagamentoMP.status === "approved") {
+            const atualizacaoPedido = await tx.pedido.updateMany({
+                where: {
+                    id: pagamentoLocal.id_pedido,
+                    status: { not: "Pago" }
+                },
+                data: { status: "Pago" }
+            });
+
+            if (atualizacaoPedido.count > 0) {
+                await debitarEstoque(tx, pagamentoLocal.id_pedido);
+                vendaConcluida = true;
+            }
+        } else if (statusPedido) {
             await tx.pedido.update({
                 where: { id: pagamentoLocal.id_pedido },
                 data: { status: statusPedido }
             });
         }
     });
+
+    let notificacaoEmail;
+    if (vendaConcluida) {
+        try {
+            await enviarEmailVendaConcluida(pagamentoLocal.id_pedido);
+            notificacaoEmail = {
+                tipo: "success",
+                mensagem: "Email de venda enviado."
+            };
+        } catch (error) {
+            console.error("Falha ao enviar email da venda concluída:", error);
+            notificacaoEmail = {
+                tipo: "error",
+                mensagem: "Venda aprovada, mas não foi possível enviar a notificação por email."
+            };
+        }
+    }
+
     console.log("Notificação processada com sucesso.");
     
     return {
@@ -420,7 +574,8 @@ async function webhook(req) {
             pagamento: {
                 id: String(pagamentoMP.id),
                 status: pagamentoMP.status
-            }
+            },
+            ...(notificacaoEmail && { notificacao_email: notificacaoEmail })
         }
     };
 }
@@ -431,5 +586,6 @@ export {
     criar,
     editar,
     deletar,
-    webhook
+    webhook,
+    enviarEmailVendaConcluida
 }
