@@ -72,9 +72,9 @@ async function criar(dados) {
         }
 
         return {
-                tipo: "warning",
-                mensagem: "Falha ao criar."
-            }
+            tipo: "warning",
+            mensagem: "Falha ao criar."
+        }
 
     } catch (error) {
         return {
@@ -86,6 +86,10 @@ async function criar(dados) {
 
 async function editar(dados, id) {
     try {
+        if (dados.senha) {
+            let senhaSegura = await bcrypt.hash(dados.senha, 10);
+            dados = { ...dados, senha: senhaSegura };
+        }
         let req = await prisma.cliente.update({
             where: {
                 id: Number(id)
@@ -140,23 +144,23 @@ async function login(dados) {
             where: {
                 email: dados.email
             },
-            include:{
-                niveis:true
+            include: {
+                niveis: true
             }
         })
         if (clienteExiste) {
             let senhaEValida = await bcrypt.compare(dados.senha, clienteExiste.senha);
-            if(senhaEValida){
-                let token = jwt.sign({usuario: clienteExiste}, process.env.JWT, {expiresIn: "1h"});
+            if (senhaEValida) {
+                let token = jwt.sign({ usuario: clienteExiste }, process.env.JWT, { expiresIn: "1h" });
                 return {
                     usuario: clienteExiste,
                     token
                 };
             }
             return {
-            tipo: "warning",
-            mensagem: "email ou senha inválido"
-        }
+                tipo: "warning",
+                mensagem: "email ou senha inválido"
+            }
         }
         return {
             tipo: "warning",

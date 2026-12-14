@@ -4,7 +4,7 @@ import { rotaProtegida } from "../utils/index.js"
 
 export const clienteRoutes = Router()
 
-clienteRoutes.get("/", rotaProtegida, async (req, res) => {
+clienteRoutes.get("/", async (req, res) => {
     // #swagger.tags = ['Clientes']
     // #swagger.description = 'Retorna lista de clientes'
     /* #swagger.responses[200] = {
@@ -85,7 +85,7 @@ clienteRoutes.post("/", async (req, res) => {
     res.json(await criar(req.body))
 })
 
-clienteRoutes.put("/:id", rotaProtegida,  async (req, res) => {
+clienteRoutes.put("/:id",  async (req, res) => {
     // #swagger.tags = ['Clientes']
     // #swagger.description = 'Edita um cliente'
     /* #swagger.parameters['obj'] = {
