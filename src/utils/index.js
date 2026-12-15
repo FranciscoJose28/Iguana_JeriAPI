@@ -8,7 +8,7 @@ export function rotaProtegida(req, res, next){
         const token = req.headers.authorization && req.headers.authorization.split(" ")[1];
         jwt.verify(token, process.env.JWT, (error) => {
             if(error){
-                res.json({
+                res.status(401).json({
                     tipo: "warning",
                     mensagem: "Token inválido: " + error
                 })
@@ -17,7 +17,7 @@ export function rotaProtegida(req, res, next){
             }
         })
     }else{
-        res.json({
+        res.status(401).json({
             tipo: "error", 
             mensagem: "Token é necessário"
         })
