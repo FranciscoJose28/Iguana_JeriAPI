@@ -96,7 +96,7 @@ async function editar(req) {
         imagem = dados.imagem;
 
         await prisma.banners.update({ where: { id }, data: dados });
-        await removerImagem(atual.imagem); // apaga a imagem antiga
+        await removerImagem(atual.imagem);
 
         return resposta("success", "Registro atualizado com sucesso!");
     } catch (error) {
