@@ -17,7 +17,8 @@ import { webhook } from "./src/controllers/pagamentoController.js"
 const app = express()
 app.use(express.json());
 app.use(cors({
-  origin: ["https://iguanajeri.com.br", "https://www.iguanajeri.com.br"]
+  origin: ["http://localhost:3000"]
+//   origin: ["https://iguanajeri.com.br", "https://www.iguanajeri.com.br"]
 }));
 
 app.get("/", (req, res) => {
@@ -106,6 +107,6 @@ app.use((req, res) => {
     })
 })
 
-app.listen(3000, () => {
-    console.log("http://localhost:3000");
+app.listen(8000, () => {
+    console.log("http://localhost:8000");
 });

@@ -18,9 +18,8 @@ export function rotaProtegida(req, res, next){
         })
     }else{
         res.status(401).json({
-            tipo: "error", 
+            tipo: "error",
             mensagem: "Token é necessário"
         })
     }
 }
-
