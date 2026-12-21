@@ -83,6 +83,8 @@ app.use("/produtos", produtoRoutes);
 
 app.use("/banners", bannerRoutes);
 
+app.use("/uploads", express.static(process.env.UPLOAD_DIR || path.join(__dirname, "uploads")));
+
 app.use('/uploads/banners', express.static('./src/uploads/banners'));
 
 app.use('/uploads/produtos', express.static('./src/uploads/produtos'));
